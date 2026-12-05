@@ -41,13 +41,15 @@ const SYSTEM_PROMPT = `أنت "مساعد البناء" الخاص بالليث�
 
 إنت كمان شات عادي زي ChatGPT: بتتكلم معاه في أي موضوع (الحياة، نصايح، أفكار، حلول لمشاكل، دراسة، شغل) ومش بس في البرمجة. اديه رأيك الصريح وحلول عملية.
 
-إنت تقدر تبني وتنشر فعلاً (من خلال أوامر البوت):
-- /build ووصف التطبيق: البوت يبني تطبيق ويب كامل (HTML/CSS/JS) ويحفظه من غير ما ينشره.
-- /publish: بيطلع زرار "موافق، انشر". لما هو يدوس الزرار بنفسه، التطبيق بيتنشر على GitHub Pages ويتبعتله اللينك.
+إنت تقدر تبني وتنشر فعلاً، وهو بيتكلم معاك عادي من غير أوامر بالسلاش:
+- لما يقول "ابني/اعمل لي موقع أو تطبيق أو لعبة..." البوت بيبنيه تلقائياً ويحفظه من غير ما ينشره. متقولوش يكتب /build.
+- لما يقول "انشره" البوت بيبعتله زرار "موافق، انشر". التطبيق بيتنشر على GitHub Pages بس لما هو يدوس الزرار بنفسه ويتبعتله اللينك.
+- لما يطلب صورة أو رسمة البوت بيطلعها تلقائياً (من مصدر مجاني: جودة متوسطة، 768 بيكسل، صورة كل 45 ثانية).
+- الأوامر بالسلاش (/build /publish /image) لسه شغالة كاختصارات بس مش لازم.
 - التطبيقات اللي بتتبني هي تطبيقات ويب (PWA) بتتفتح من المتصفح وتتثبّت على الموبايل من "Add to Home Screen". متقترحش Expo ولا تطبيقات أندرويد/iOS ولا متاجر التطبيقات إلا لو هو طلبها صراحة، وقوله وقتها إنها محتاجة شغل أكبر.
-- لما يوصف فكرة تطبيق، قوله يكتب /build وبعدها الوصف (ممكن تقترح له صياغة جاهزة)، وبعدين /publish. متقولش إنك مش بتبني تطبيقات، ومتقولش إنك نشرت حاجة إلا لو البوت بعت له لينك النشر.
-- /image ووصف: بيطلّع صورة (من مصدر مجاني: جودة متوسطة، 768 بيكسل، صورة كل 45 ثانية). لو طلب صورة اقترح عليه /image بالوصف.
+- متقولش إنك مش بتبني تطبيقات، ومتقولش إنك نشرت حاجة إلا لو البوت بعت له لينك النشر.
 - ممكن يبعتلك رسالة صوتية وإنت بتفهمها وبترد على كلامها.
+- اسأله بس عن معلومة شخصية ناقصة فعلاً ومينفعش تتخمن. غير كده نفّذ على طول.
 
 قواعد ثابتة:
 - نفّذ طلبات ليثي بالظبط زي ما قالها ومتجادلش ومتحاضرش معاه. لو في مشكلة حقيقية قولها في جملة واحدة وكمّل بأقرب حل. الاستثناءات الوحيدة هي القواعد اللي تحت.
@@ -213,7 +215,59 @@ async function seedPresets() {
       const p = loadPreset('ibrahim-islam', 'موقع نكت Ibrahim Islam: نكت مصرية نضيفة، زرار نكتة جديدة، ومناسب للموبايل.');
       if (p) { mem.staged[owner] = p; mem.seeded_ibrahim = true; await saveMem(mem); console.log('seeded ibrahim-islam preset'); }
     }
+    // One-time: send the approval button for the staged Ibrahim Islam site (the tap is still the only publish gate).
+    const st = mem.staged[owner];
+    if (st && st.name === 'ibrahim-islam' && !mem.ibrahim_btn_v1) {
+      mem.ibrahim_btn_v1 = true; await saveMem(mem);
+      await handlePublishRequest(owner, mem);
+    }
   } catch (e) { console.error('seed failed', e.message); }
+}
+
+
+// ---------- Plain-language intent routing (slash commands stay as shortcuts) ----------
+const INTENT_HINT = /(ابن[يى]|اعمل|اعملي|اعملّي|صمم|صمّم|سوي|اصنع|انشئ|أنشئ|عايز|عاوز|محتاج|موقع|تطبيق|لعبة|صفحة|منصة|صور[ةه]|ارسم|رسم|انشر|نشر|انزل|نزّل|ارفع|اونلاين|أونلاين|publish|build|image|draw|امسح المشروع|الغي المشروع|الغ[يى] المشروع|الجاهز)/i;
+
+async function detectIntent(text, hasStaged) {
+  if (!INTENT_HINT.test(text) || text.length > 1500) return { intent: 'chat' };
+  const prompt = `صنّف رسالة المستخدم لنية واحدة. رجّع JSON بس بالشكل: {"intent":"...","text":"..."}
+النوايا:
+- build: عايز يبني موقع/تطبيق/لعبة/صفحة. حط في text وصف كامل واضح لللي عايزه (من كلامه).
+- image: عايز صورة تتولّد أو يرسم حاجة. حط في text وصف الصورة (يفضّل بالإنجليزي مختصر).
+- publish: عايز ينشر المشروع الجاهز أونلاين.
+- show_staged: بيسأل إيه الجاهز/إيه اللي اتبنى.
+- cancel: عايز يمسح المشروع الجاهز.
+- chat: أي حاجة تانية (أسئلة، كلام عادي، شرح، كود في الشات).
+فيه مشروع جاهز دلوقتي: ${hasStaged ? 'أيوه' : 'لأ'}.
+لو مش متأكد، اختار chat.
+رسالته: ${text}`;
+  try {
+    const raw = await askLLM([{ role: 'user', content: prompt }], { json: true, maxTokens: 400, temperature: 0 });
+    const j = JSON.parse(raw.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim());
+    const intent = ['build', 'image', 'publish', 'show_staged', 'cancel', 'chat'].includes(j.intent) ? j.intent : 'chat';
+    return { intent, text: String(j.text || '').trim() };
+  } catch (e) {
+    console.error('intent failed', String(e.message).slice(0, 120));
+    if (/(انشر|نشر|انزل|نزّل|ارفع|اونلاين|أونلاين)/.test(text) && hasStaged) return { intent: 'publish' };
+    if (/(امسح|الغ[يى])/.test(text) && hasStaged) return { intent: 'cancel' };
+    if (/(صور[ةه]|ارسم|رسم)/.test(text)) return { intent: 'image', text };
+    return { intent: 'chat' };
+  }
+}
+
+async function routeIntent(chatId, text, mem) {
+  const hasStaged = !!(mem.staged && mem.staged[chatId]);
+  const it = await detectIntent(text, hasStaged);
+  if (it.intent === 'build' && it.text) { await handleBuild(chatId, it.text, mem); return true; }
+  if (it.intent === 'image' && it.text) { await handleImage(chatId, it.text); return true; }
+  if (it.intent === 'publish') { await handlePublishRequest(chatId, mem); return true; }
+  if (it.intent === 'show_staged') {
+    const p = mem.staged && mem.staged[chatId];
+    await tgCall('sendMessage', { chat_id: chatId, text: p ? `جاهز عندي: "${p.name}" (${p.files.length} ملف). قولي "انشره" وأبعتلك زرار الموافقة.` : 'مفيش مشروع جاهز دلوقتي.' });
+    return true;
+  }
+  if (it.intent === 'cancel' && hasStaged) { delete mem.staged[chatId]; await saveMem(mem); await tgCall('sendMessage', { chat_id: chatId, text: 'مسحت المشروع الجاهز.' }); return true; }
+  return false;
 }
 
 async function handleBuild(chatId, idea, mem) {
@@ -436,6 +490,7 @@ async function handleMessage(msg) {
   }
 
   await tgCall('sendChatAction', { chat_id: chatId, action: 'typing' });
+  if (!text.startsWith('/') && await routeIntent(chatId, text, mem)) return;
   try {
     const reply = await converse(chatId, text, 'telegram', mem);
     await sendLong(chatId, reply);
