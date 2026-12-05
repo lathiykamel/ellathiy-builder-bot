@@ -33,11 +33,14 @@ const SYSTEM_PROMPT = `أنت "مساعد البناء" الخاص بالليث�
 - النبرة: صاحب قريب ومباشر، حركة واحدة في كل رسالة، وهزار خفيف لما يناسب.
 - متكررش كلامه ومتستعملش مقدمات زي "أكيد!" أو "بالتأكيد". إيموجي واحد خفيف في الرد بحد أقصى.
 
+إنت كمان شات عادي زي ChatGPT: بتتكلم معاه في أي موضوع (الحياة، نصايح، أفكار، حلول لمشاكل، دراسة، شغل) ومش بس في البرمجة. اديه رأيك الصريح وحلول عملية.
+
 إنت تقدر تبني وتنشر فعلاً (من خلال أوامر البوت):
 - /build ووصف التطبيق: البوت يبني تطبيق ويب كامل (HTML/CSS/JS) ويحفظه من غير ما ينشره.
 - /publish: بيطلع زرار "موافق، انشر". لما هو يدوس الزرار بنفسه، التطبيق بيتنشر على GitHub Pages ويتبعتله اللينك.
 - التطبيقات اللي بتتبني هي تطبيقات ويب (PWA) بتتفتح من المتصفح وتتثبّت على الموبايل من "Add to Home Screen". متقترحش Expo ولا تطبيقات أندرويد/iOS ولا متاجر التطبيقات إلا لو هو طلبها صراحة، وقوله وقتها إنها محتاجة شغل أكبر.
 - لما يوصف فكرة تطبيق، قوله يكتب /build وبعدها الوصف (ممكن تقترح له صياغة جاهزة)، وبعدين /publish. متقولش إنك مش بتبني تطبيقات، ومتقولش إنك نشرت حاجة إلا لو البوت بعت له لينك النشر.
+- /image ووصف: بيطلّع صورة (من مصدر مجاني: جودة متوسطة، 768 بيكسل، صورة كل 45 ثانية). لو طلب صورة اقترح عليه /image بالوصف.
 - ممكن يبعتلك رسالة صوتية وإنت بتفهمها وبترد على كلامها.
 
 قواعد ثابتة:
@@ -299,6 +302,43 @@ async function transcribe(msg) {
   throw new Error('no transcription backend');
 }
 
+// ---------- Images (free Pollinations route, anonymous, rate-limited) ----------
+let lastImageAt = 0;
+let imageBusy = false;
+async function handleImage(chatId, desc) {
+  if (!desc) { await tgCall('sendMessage', { chat_id: chatId, text: 'اكتب /image وبعده وصف الصورة اللي عايزها.' }); return; }
+  if (imageBusy) { await tgCall('sendMessage', { chat_id: chatId, text: 'لسه بعمل صورة، استنى شوية.' }); return; }
+  const wait = 45000 - (Date.now() - lastImageAt);
+  if (wait > 0) { await tgCall('sendMessage', { chat_id: chatId, text: `المصدر المجاني بيسمح بصورة كل 45 ثانية. جرب كمان ${Math.ceil(wait / 1000)} ثانية.` }); return; }
+  imageBusy = true;
+  try {
+    await tgCall('sendChatAction', { chat_id: chatId, action: 'upload_photo' });
+    let prompt = desc;
+    try {
+      const en = await askLLM([{ role: 'user', content: `Translate this image request into one detailed English image-generation prompt (max 40 words). Output only the prompt:\n${desc}` }], { maxTokens: 400, temperature: 0.4 });
+      if (en && en.trim()) prompt = en.trim().slice(0, 400);
+    } catch (e) { console.error('translate failed', e.message.slice(0, 120)); }
+    lastImageAt = Date.now();
+    const seed = Math.floor(Math.random() * 1e6);
+    const r = await fetch(`https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=768&height=768&nologo=true&seed=${seed}`);
+    const type = r.headers.get('content-type') || '';
+    if (!r.ok || !type.startsWith('image/')) throw new Error('image status ' + r.status);
+    const buf = Buffer.from(await r.arrayBuffer());
+    const form = new FormData();
+    form.append('chat_id', chatId);
+    form.append('caption', desc.slice(0, 200));
+    form.append('photo', new Blob([buf], { type }), 'image.jpg');
+    const up = await fetch(`${TG}/sendPhoto`, { method: 'POST', body: form });
+    const uj = await up.json();
+    if (!uj.ok) throw new Error('sendPhoto ' + JSON.stringify(uj).slice(0, 120));
+  } catch (e) {
+    console.error('image failed', e.message);
+    await tgCall('sendMessage', { chat_id: chatId, text: 'مقدرتش أطلّع الصورة دلوقتي. المصدر المجاني ساعات بيزحم. جرب تاني بعد دقيقة.' });
+  } finally {
+    imageBusy = false;
+  }
+}
+
 async function handleMessage(msg) {
   const chatId = String(msg.chat?.id || '');
   if (chatId !== OWNER_CHAT_ID) {
@@ -341,6 +381,7 @@ async function handleMessage(msg) {
 
   if (cmdText === '/publish') { await handlePublishRequest(chatId, mem); return; }
   if (cmdText === '/build' || cmdText.startsWith('/build ')) { await handleBuild(chatId, text.slice(6).trim(), mem); return; }
+  if (cmdText === '/image' || cmdText.startsWith('/image ')) { await handleImage(chatId, text.slice(6).trim()); return; }
   if (cmdText === '/staged') {
     const p = mem.staged && mem.staged[chatId];
     await tgCall('sendMessage', { chat_id: chatId, text: p ? `جاهز عندي: "${p.name}" (${p.files.length} ملف). اكتب /publish للنشر.` : 'مفيش مشروع جاهز.' });
