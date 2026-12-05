@@ -194,6 +194,28 @@ async function generateProject(idea) {
   return project;
 }
 
+
+function loadPreset(name, summary) {
+  try {
+    const content = fs.readFileSync(path.join(__dirname, 'presets', name, 'index.html'), 'utf8');
+    return { name, summary, files: [{ path: 'index.html', content }] };
+  } catch (e) { console.error('preset', e.message); return null; }
+}
+
+async function seedPresets() {
+  try {
+    const mem = await loadMem();
+    const owner = OWNER_CHAT_ID;
+    if (!owner) return;
+    mem.staged = mem.staged || {};
+    const already = (mem.published || []).some(x => x.name === 'ibrahim-islam');
+    if (!mem.staged[owner] && !already && !mem.seeded_ibrahim) {
+      const p = loadPreset('ibrahim-islam', 'موقع نكت Ibrahim Islam: نكت مصرية نضيفة، زرار نكتة جديدة، ومناسب للموبايل.');
+      if (p) { mem.staged[owner] = p; mem.seeded_ibrahim = true; await saveMem(mem); console.log('seeded ibrahim-islam preset'); }
+    }
+  } catch (e) { console.error('seed failed', e.message); }
+}
+
 async function handleBuild(chatId, idea, mem) {
   if (!idea) { await tgCall('sendMessage', { chat_id: chatId, text: 'اكتب الأمر كده: /build وبعده وصف التطبيق اللي عايزه.' }); return; }
   await tgCall('sendChatAction', { chat_id: chatId, action: 'typing' });
@@ -396,6 +418,11 @@ async function handleMessage(msg) {
   if (cmdText === '/publish') { await handlePublishRequest(chatId, mem); return; }
   if (cmdText === '/build' || cmdText.startsWith('/build ')) { await handleBuild(chatId, text.slice(6).trim(), mem); return; }
   if (cmdText === '/image' || cmdText.startsWith('/image ')) { await handleImage(chatId, text.slice(6).trim()); return; }
+  if (cmdText === '/preset ibrahim-islam') {
+    const p = loadPreset('ibrahim-islam', 'موقع نكت Ibrahim Islam: نكت مصرية نضيفة، زرار نكتة جديدة، ومناسب للموبايل.');
+    if (p) { mem.staged = mem.staged || {}; mem.staged[chatId] = p; await saveMem(mem); await tgCall('sendMessage', { chat_id: chatId, text: 'جهزت موقع Ibrahim Islam ومنشرتوش. اكتب /publish لو عايز تنشره.' }); }
+    return;
+  }
   if (cmdText === '/staged') {
     const p = mem.staged && mem.staged[chatId];
     await tgCall('sendMessage', { chat_id: chatId, text: p ? `جاهز عندي: "${p.name}" (${p.files.length} ملف). اكتب /publish للنشر.` : 'مفيش مشروع جاهز.' });
@@ -629,4 +656,4 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(404); res.end('not found');
 });
 
-server.listen(PORT, () => console.log(`listening on ${PORT}`));
+server.listen(PORT, () => { console.log(`listening on ${PORT}`); seedPresets(); });
