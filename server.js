@@ -216,13 +216,13 @@ async function seedPresets() {
     if (!owner) return;
     mem.staged = mem.staged || {};
     const already = (mem.published || []).some(x => x.name === 'ibrahim-islam');
-    if (!already && mem.ibrahim_ver !== 2 && (!mem.staged[owner] || mem.staged[owner].name === 'ibrahim-islam')) {
+    if (!already && mem.ibrahim_ver !== 3 && (!mem.staged[owner] || mem.staged[owner].name === 'ibrahim-islam')) {
       const p = loadPreset('ibrahim-islam', 'موقع نكت Ibrahim Islam: نكت مصرية نضيفة، زرار نكتة جديدة، ومناسب للموبايل.');
-      if (p) { mem.staged[owner] = p; mem.ibrahim_ver = 2; await saveMem(mem); console.log('seeded ibrahim-islam preset'); }
+      if (p) { mem.staged[owner] = p; mem.ibrahim_ver = 3; await saveMem(mem); console.log('seeded ibrahim-islam preset'); }
     }
     // One-time: send the approval button for the staged Ibrahim Islam site (the tap is still the only publish gate).
     const st = mem.staged[owner];
-    if (st && st.name === 'ibrahim-islam' && !mem.ibrahim_btn_v1) {
+    if (false && st && st.name === 'ibrahim-islam' && !mem.ibrahim_btn_v1) {
       mem.ibrahim_btn_v1 = true; await saveMem(mem);
       await handlePublishRequest(owner, mem);
     }
@@ -333,8 +333,9 @@ async function handleCallback(cb) {
   await tgCall('answerCallbackQuery', { callback_query_id: cb.id, text: 'جاري النشر...' });
   try {
     const url = await publishProject(item.name, item.files);
+    console.log('published', item.name);
     try { const m = await loadMem(); m.published = (m.published || []).filter(p => p.name !== item.name); m.published.unshift({ name: item.name, url, ts: Date.now() }); await saveMem(m); } catch (e) { console.error('record publish', e.message); }
-    await tgCall('sendMessage', { chat_id: chatId, text: `اتنشر. ممكن ياخد دقيقة لحد ما يظهر:\n${url}` });
+    try { await tgCall('sendMessage', { chat_id: chatId, text: `اتنشر. ممكن ياخد دقيقة لحد ما يظهر:\n${url}` }); } catch (e) { console.error('notify failed', e.message); }
   } catch (e) {
     console.error('publish failed', e.message);
     await tgCall('sendMessage', { chat_id: chatId, text: 'النشر فشل. ممكن يكون المفتاح أو الصلاحيات. قولي وأشوف.' });
