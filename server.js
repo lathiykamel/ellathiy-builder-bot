@@ -644,6 +644,69 @@ async function handleWeb(req, res) {
     }
   }
 
+  if (p.startsWith('/pub/')) {
+    const SITE = 'https://lathiykamel.github.io';
+    const cors = { 'Access-Control-Allow-Origin': SITE, 'Vary': 'Origin', 'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+    const pj = (code, obj) => { res.writeHead(code, { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return true; }
+    const hits = (loginHits.get('pub:' + ip) || []).filter(t => t > Date.now() - 60000);
+    if (hits.length >= 30) { pj(429, { error: 'slow' }); return true; }
+    hits.push(Date.now()); loginHits.set('pub:' + ip, hits);
+    if (req.method === 'GET' && p === '/pub/jokes') { const j = (await store.get('jokes_extra', [])) || []; pj(200, { jokes: j.map(x => ({ id: x.id, cat: x.cat, text: x.text })) }); return true; }
+    if (req.method !== 'POST') { pj(405, { error: 'method' }); return true; }
+    if (req.headers['x-requested-with'] !== 'app' || (req.headers.origin && req.headers.origin !== SITE)) { pj(403, { error: 'bad_request' }); return true; }
+    let body = {};
+    try { body = JSON.parse((await readBody(req, 5000)) || '{}'); } catch { pj(400, { error: 'bad_json' }); return true; }
+    if (p === '/pub/admin/request') {
+      const rh = (loginHits.get('req:' + ip) || []).filter(t => t > Date.now() - 600000);
+      if (rh.length >= 3) { pj(429, { error: 'slow' }); return true; }
+      rh.push(Date.now()); loginHits.set('req:' + ip, rh);
+      const a = await loadAuth(); pruneAuth(a);
+      const token = crypto.randomBytes(24).toString('hex');
+      a.links[sha('j:' + token)] = Date.now() + LOGIN_TTL;
+      await store.set('auth', a);
+      await tgCall('sendMessage', { chat_id: OWNER_CHAT_ID, text: `لينك دخول الأدمن لموقع النكت. بيشتغل مرة واحدة و5 دقايق بس، ومتبعتوش لحد:\n${SITE}/ellathiy-builds/ibrahim-islam/#a=${token}`, disable_web_page_preview: true });
+      pj(200, { ok: true }); return true;
+    }
+    if (p === '/pub/admin/exchange') {
+      const t = String(body.t || '').replace(/[^a-f0-9]/g, '').slice(0, 64);
+      const a = await loadAuth(); pruneAuth(a);
+      const h = sha('j:' + t);
+      if (!t || !a.links[h]) { pj(401, { error: 'bad_link' }); return true; }
+      delete a.links[h];
+      const sid = crypto.randomBytes(32).toString('hex');
+      a.jsessions = a.jsessions || {};
+      for (const k of Object.keys(a.jsessions)) if (a.jsessions[k] < Date.now()) delete a.jsessions[k];
+      a.jsessions[sha(sid)] = Date.now() + SESSION_TTL;
+      await store.set('auth', a);
+      pj(200, { token: sid }); return true;
+    }
+    // everything below needs the admin token
+    const bt = String(req.headers.authorization || '').replace(/^Bearer /, '');
+    const a2 = await loadAuth();
+    const exp = /^[a-f0-9]{64}$/.test(bt) && a2.jsessions && a2.jsessions[sha(bt)];
+    if (!exp || exp < Date.now()) { pj(401, { error: 'admin_required' }); return true; }
+    if (p === '/pub/admin/check') { pj(200, { ok: true }); return true; }
+    if (p === '/pub/jokes/add') {
+      const text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+      const cat = String(body.cat || 'جديد').trim().slice(0, 30) || 'جديد';
+      if (text.length < 5) { pj(400, { error: 'empty' }); return true; }
+      const list = (await store.get('jokes_extra', [])) || [];
+      if (list.length >= 2000) { pj(400, { error: 'full' }); return true; }
+      if (list.some(x => x.text === text)) { pj(200, { ok: true, dup: true, count: list.length }); return true; }
+      list.push({ id: crypto.randomBytes(5).toString('hex'), cat, text, at: Date.now() });
+      await store.set('jokes_extra', list);
+      pj(200, { ok: true, count: list.length }); return true;
+    }
+    if (p === '/pub/jokes/delete') {
+      const list = (await store.get('jokes_extra', [])) || [];
+      const n = list.filter(x => x.id !== String(body.id || ''));
+      await store.set('jokes_extra', n);
+      pj(200, { ok: true, count: n.length }); return true;
+    }
+    pj(404, { error: 'not_found' }); return true;
+  }
+
   if (p.startsWith('/api/')) {
     if (!(await sessionOk(req))) { json(res, 401, { error: 'login_required' }); return true; }
     if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'app') { json(res, 403, { error: 'bad_request' }); return true; }
@@ -701,7 +764,7 @@ const server = http.createServer(async (req, res) => {
   try { if (await handleWeb(req, res)) return; } catch (e) { console.error('web', e.message); if (!res.headersSent) { res.writeHead(500); res.end('error'); } return; }
   if (req.method === 'GET' && req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none'), rev: 'r5' }));
+    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none'), rev: 'r6' }));
     return;
   }
   if (req.method === 'POST' && req.url === '/admin/preset-button') {
