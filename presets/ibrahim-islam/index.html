@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#1b1033">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>Ibrahim Islam | نكت</title>
 <style>
 *{box-sizing:border-box}
@@ -33,6 +36,7 @@ function next(){let i;do{i=Math.floor(Math.random()*J.length)}while(i===last&&J.
 document.getElementById('next').onclick=next;
 document.getElementById('share').onclick=async()=>{const t=el.textContent+' - Ibrahim Islam';if(navigator.share){try{await navigator.share({text:t})}catch(e){}}else if(navigator.clipboard){await navigator.clipboard.writeText(t);alert('اتنسخت')}};
 next();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script>
 </body>
 </html>

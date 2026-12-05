@@ -179,7 +179,7 @@ async function publishProject(name, files) {
   for (const f of files) {
     const p = `${name}/${f.path}`.split('/').map(encodeURIComponent).join('/');
     const existing = await ghApi('GET', p + '?ref=main');
-    const body = { message: `publish ${name}: ${f.path}`, content: Buffer.from(f.content, 'utf8').toString('base64'), branch: 'main' };
+    const body = { message: `publish ${name}: ${f.path}`, content: f.b64 ? f.content : Buffer.from(f.content, 'utf8').toString('base64'), branch: 'main' };
     if (existing.status === 200 && existing.j.sha) body.sha = existing.j.sha;
     const res = await ghApi('PUT', p, body);
     if (res.status !== 200 && res.status !== 201) throw new Error(`github ${res.status} on ${f.path}: ${JSON.stringify(res.j).slice(0, 150)}`);
@@ -199,8 +199,13 @@ async function generateProject(idea) {
 
 function loadPreset(name, summary) {
   try {
-    const content = fs.readFileSync(path.join(__dirname, 'presets', name, 'index.html'), 'utf8');
-    return { name, summary, files: [{ path: 'index.html', content }] };
+    const dir = path.join(__dirname, 'presets', name);
+    const files = fs.readdirSync(dir).map(fn => {
+      const bin = /\.(png|jpg|ico)$/i.test(fn);
+      const buf = fs.readFileSync(path.join(dir, fn));
+      return bin ? { path: fn, content: buf.toString('base64'), b64: true } : { path: fn, content: buf.toString('utf8') };
+    });
+    return { name, summary, files };
   } catch (e) { console.error('preset', e.message); return null; }
 }
 
@@ -211,9 +216,9 @@ async function seedPresets() {
     if (!owner) return;
     mem.staged = mem.staged || {};
     const already = (mem.published || []).some(x => x.name === 'ibrahim-islam');
-    if (!mem.staged[owner] && !already && !mem.seeded_ibrahim) {
+    if (!already && mem.ibrahim_ver !== 2 && (!mem.staged[owner] || mem.staged[owner].name === 'ibrahim-islam')) {
       const p = loadPreset('ibrahim-islam', 'موقع نكت Ibrahim Islam: نكت مصرية نضيفة، زرار نكتة جديدة، ومناسب للموبايل.');
-      if (p) { mem.staged[owner] = p; mem.seeded_ibrahim = true; await saveMem(mem); console.log('seeded ibrahim-islam preset'); }
+      if (p) { mem.staged[owner] = p; mem.ibrahim_ver = 2; await saveMem(mem); console.log('seeded ibrahim-islam preset'); }
     }
     // One-time: send the approval button for the staged Ibrahim Islam site (the tap is still the only publish gate).
     const st = mem.staged[owner];
