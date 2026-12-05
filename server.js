@@ -222,8 +222,8 @@ async function seedPresets() {
     }
     // One-time: send the approval button for the staged Ibrahim Islam site (the tap is still the only publish gate).
     const st = mem.staged[owner];
-    if (false && st && st.name === 'ibrahim-islam' && !mem.ibrahim_btn_v1) {
-      mem.ibrahim_btn_v1 = true; await saveMem(mem);
+    if (st && st.name === 'ibrahim-islam' && mem.ibrahim_ver === 3 && !mem.ibrahim_btn_v3) {
+      mem.ibrahim_btn_v3 = true; await saveMem(mem);
       await handlePublishRequest(owner, mem);
     }
   } catch (e) { console.error('seed failed', e.message); }
