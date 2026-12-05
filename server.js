@@ -184,6 +184,10 @@ async function publishProject(name, files) {
     const res = await ghApi('PUT', p, body);
     if (res.status !== 200 && res.status !== 201) throw new Error(`github ${res.status} on ${f.path}: ${JSON.stringify(res.j).slice(0, 150)}`);
   }
+  // Ask GitHub for one fresh Pages build after all files are in (many quick pushes can leave Pages stuck).
+  try {
+    await fetch(`https://api.github.com/repos/${GH_REPO}/pages/builds`, { method: 'POST', headers: { Authorization: `Bearer ${GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'User-Agent': 'ellathiy-builder-bot' } });
+  } catch (e) { console.error('pages build request failed', e.message); }
   return `${GH_PAGES_BASE}/${name}/`;
 }
 
@@ -697,7 +701,7 @@ const server = http.createServer(async (req, res) => {
   try { if (await handleWeb(req, res)) return; } catch (e) { console.error('web', e.message); if (!res.headersSent) { res.writeHead(500); res.end('error'); } return; }
   if (req.method === 'GET' && req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none'), rev: 'r4' }));
+    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none'), rev: 'r5' }));
     return;
   }
   if (req.method === 'POST' && req.url === '/admin/preset-button') {
