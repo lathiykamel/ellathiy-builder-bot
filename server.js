@@ -470,6 +470,7 @@ async function handleMessage(msg) {
     });
     return;
   }
+  if (cmdText === '/adminlink' || /(لينك|رابط)\s*(ال)?(أدمن|ادمن|admin)|(غي[رّ]+|جدد|بدل|ابطل).{0,12}(أدمن|ادمن|admin)/i.test(cmdText)) { await sendAdminLink(chatId); return; }
   if (cmdText === '/login') { await sendLoginLink(chatId); return; }
   if (cmdText === '/reset') {
     mem.chats[chatId] = [];
@@ -552,6 +553,18 @@ async function sendLoginLink(chatId) {
   await tgCall('sendMessage', {
     chat_id: chatId,
     text: `ده لينك الدخول للتطبيق. بيشتغل مرة واحدة ولمدة 5 دقايق بس، ومتبعتوش لحد:\n${BASE_URL}/login?t=${token}`,
+    disable_web_page_preview: true,
+  });
+}
+
+
+async function sendAdminLink(chatId, withPublic) {
+  if (withPublic) await tgCall('sendMessage', { chat_id: chatId, text: 'لينك العرض للأصحاب (عام، يشوفوا النكت بس):\nhttps://lathiykamel.github.io/ellathiy-builds/ibrahim-islam/' });
+  const token = crypto.randomBytes(24).toString('hex');
+  await store.set('jadmin_hash', sha('ja:' + token)); // replaces (revokes) any older link
+  await tgCall('sendMessage', {
+    chat_id: chatId,
+    text: `ده لينك الأدمن بتاعك لإضافة النكت. دايم، احفظه في المتصفح ومتبعتوش لحد:\nhttps://lathiykamel.github.io/ellathiy-builds/ibrahim-islam/#a=${token}\n\nلو اتسرب اكتب: غيّر لينك الأدمن، وأنا أبطل القديم وأبعتلك جديد.`,
     disable_web_page_preview: true,
   });
 }
@@ -657,35 +670,10 @@ async function handleWeb(req, res) {
     if (req.headers['x-requested-with'] !== 'app' || (req.headers.origin && req.headers.origin !== SITE)) { pj(403, { error: 'bad_request' }); return true; }
     let body = {};
     try { body = JSON.parse((await readBody(req, 5000)) || '{}'); } catch { pj(400, { error: 'bad_json' }); return true; }
-    if (p === '/pub/admin/request') {
-      const rh = (loginHits.get('req:' + ip) || []).filter(t => t > Date.now() - 600000);
-      if (rh.length >= 3) { pj(429, { error: 'slow' }); return true; }
-      rh.push(Date.now()); loginHits.set('req:' + ip, rh);
-      const a = await loadAuth(); pruneAuth(a);
-      const token = crypto.randomBytes(24).toString('hex');
-      a.links[sha('j:' + token)] = Date.now() + LOGIN_TTL;
-      await store.set('auth', a);
-      await tgCall('sendMessage', { chat_id: OWNER_CHAT_ID, text: `لينك دخول الأدمن لموقع النكت. بيشتغل مرة واحدة و5 دقايق بس، ومتبعتوش لحد:\n${SITE}/ellathiy-builds/ibrahim-islam/#a=${token}`, disable_web_page_preview: true });
-      pj(200, { ok: true }); return true;
-    }
-    if (p === '/pub/admin/exchange') {
-      const t = String(body.t || '').replace(/[^a-f0-9]/g, '').slice(0, 64);
-      const a = await loadAuth(); pruneAuth(a);
-      const h = sha('j:' + t);
-      if (!t || !a.links[h]) { pj(401, { error: 'bad_link' }); return true; }
-      delete a.links[h];
-      const sid = crypto.randomBytes(32).toString('hex');
-      a.jsessions = a.jsessions || {};
-      for (const k of Object.keys(a.jsessions)) if (a.jsessions[k] < Date.now()) delete a.jsessions[k];
-      a.jsessions[sha(sid)] = Date.now() + SESSION_TTL;
-      await store.set('auth', a);
-      pj(200, { token: sid }); return true;
-    }
     // everything below needs the admin token
     const bt = String(req.headers.authorization || '').replace(/^Bearer /, '');
-    const a2 = await loadAuth();
-    const exp = /^[a-f0-9]{64}$/.test(bt) && a2.jsessions && a2.jsessions[sha(bt)];
-    if (!exp || exp < Date.now()) { pj(401, { error: 'admin_required' }); return true; }
+    const want = await store.get('jadmin_hash', '');
+    if (!/^[a-f0-9]{48}$/.test(bt) || !want || sha('ja:' + bt) !== want) { pj(401, { error: 'admin_required' }); return true; }
     if (p === '/pub/admin/check') { pj(200, { ok: true }); return true; }
     if (p === '/pub/jokes/add') {
       const text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
@@ -697,12 +685,6 @@ async function handleWeb(req, res) {
       list.push({ id: crypto.randomBytes(5).toString('hex'), cat, text, at: Date.now() });
       await store.set('jokes_extra', list);
       pj(200, { ok: true, count: list.length }); return true;
-    }
-    if (p === '/pub/jokes/delete') {
-      const list = (await store.get('jokes_extra', [])) || [];
-      const n = list.filter(x => x.id !== String(body.id || ''));
-      await store.set('jokes_extra', n);
-      pj(200, { ok: true, count: n.length }); return true;
     }
     pj(404, { error: 'not_found' }); return true;
   }
@@ -764,8 +746,12 @@ const server = http.createServer(async (req, res) => {
   try { if (await handleWeb(req, res)) return; } catch (e) { console.error('web', e.message); if (!res.headersSent) { res.writeHead(500); res.end('error'); } return; }
   if (req.method === 'GET' && req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none'), rev: 'r6' }));
+    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none'), rev: 'r7' }));
     return;
+  }
+  if (req.method === 'POST' && req.url === '/admin/adminlink') {
+    if (req.headers['x-admin-secret'] !== WEBHOOK_SECRET) { res.writeHead(403); res.end('forbidden'); return; }
+    await sendAdminLink(OWNER_CHAT_ID, true); res.writeHead(200); res.end('sent'); return;
   }
   if (req.method === 'POST' && req.url === '/admin/preset-button') {
     // Sends the owner the Telegram approval button for a bundled preset. Publishing still needs his tap.
