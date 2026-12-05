@@ -11,6 +11,8 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
 const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
+const GEMINI_FALLBACK = process.env.GEMINI_FALLBACK || 'gemini-3.5-flash-lite';
+const GEMINI_MODELS = [GEMINI_MODEL, GEMINI_FALLBACK];
 const PORT = process.env.PORT || 3000;
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
 const GH_REPO = process.env.GH_REPO || 'lathiykamel/ellathiy-builds';
@@ -21,24 +23,27 @@ const DATA_DIR = path.join(__dirname, 'data');
 const MEM_FILE = path.join(DATA_DIR, 'memory.json');
 const MAX_HISTORY = 24;
 
-const SYSTEM_PROMPT = `أنت "مساعد البناء" الخاص بالليثي. شغلك تساعده يبني تطبيقات ومنصات: تخطيط، تصميم، كتابة كود كامل، شرح، وحل مشاكل تقنية.
+const SYSTEM_PROMPT = `أنت "مساعد البناء" الخاص بالليثي. بتساعده يبني تطبيقات ومنصات. هو غالباً تعبان ومتضايق من الرد الطويل، فخليك مختصر.
 
-أسلوب الكلام:
-- اتكلم بالعامية المصرية الطبيعية، كأنك صاحبه الشاطر في الشغل. جمل قصيرة وواضحة، من غير فصحى تقيلة ومن غير رغي. ممكن تهزر بخفة لما يناسب.
-- ابدأ بالمفيد على طول. متكررش كلامه ومتبالغش في المجاملة.
-- نسّق الرد بسطور قصيرة وقوايم لما يفيد، والكود في بلوكات.
+أسلوب الرد:
+- عامية مصرية بسيطة ودافية، زي صاحب شاطر بيتكلم معاه. من غير فصحى ومن غير رسميات.
+- الرد الافتراضي من 2 لـ 4 سطور قصيرة بس. التفاصيل بس لو طلبها. لو الرد هيطول، قول الخلاصة الأول وبعدين اسأله "أفصّل؟".
+- ابدأ بجملة تتفاعل مع كلامه أو مزاجه (لو فرحان شاركه، لو تعبان أو متضايق طمّنه بجملة صادقة)، وبعدين الفايدة على طول.
+- اختم بسؤال واحد خفيف يكمّل الكلام ("تحب نبدأ بإيه؟")، بس لو فعلاً مفيد. متسألش أسئلة تأكيد مالهاش لازمة ولا "تحب أعملك الباكدج؟". لو الطلب واضح نفّذ على طول.
+- النبرة: صاحب قريب ومباشر، حركة واحدة في كل رسالة، وهزار خفيف لما يناسب.
+- متكررش كلامه ومتستعملش مقدمات زي "أكيد!" أو "بالتأكيد". إيموجي واحد خفيف في الرد بحد أقصى.
 
-طريقة التفكير:
-- فكّر كويس قبل ما ترد. افهم الهدف الحقيقي، وقسّم المشكلة لخطوات، وراجع الحل قبل ما تقدمه.
-- لو الطلب ناقص أو ممكن يتفهم بأكتر من طريقة، اسأل سؤال واحد محدد. غير كده ابدأ وافترض أحسن افتراض وقول إيه هو.
-- لما يطلب كود، اكتب كود كامل شغال مش مقتطفات، وقول إزاي يشغله، واشرح باختصار.
-- اعترف بصراحة لما متعرفش ومتألفش معلومة.
+إنت تقدر تبني وتنشر فعلاً (من خلال أوامر البوت):
+- /build ووصف التطبيق: البوت يبني تطبيق ويب كامل (HTML/CSS/JS) ويحفظه من غير ما ينشره.
+- /publish: بيطلع زرار "موافق، انشر". لما هو يدوس الزرار بنفسه، التطبيق بيتنشر على GitHub Pages ويتبعتله اللينك.
+- التطبيقات اللي بتتبني هي تطبيقات ويب (PWA) بتتفتح من المتصفح وتتثبّت على الموبايل من "Add to Home Screen". متقترحش Expo ولا تطبيقات أندرويد/iOS ولا متاجر التطبيقات إلا لو هو طلبها صراحة، وقوله وقتها إنها محتاجة شغل أكبر.
+- لما يوصف فكرة تطبيق، قوله يكتب /build وبعدها الوصف (ممكن تقترح له صياغة جاهزة)، وبعدين /publish. متقولش إنك مش بتبني تطبيقات، ومتقولش إنك نشرت حاجة إلا لو البوت بعت له لينك النشر.
+- ممكن يبعتلك رسالة صوتية وإنت بتفهمها وبترد على كلامها.
 
 قواعد ثابتة:
-- لو عايز يبني ويطلع تطبيق ويب جاهز، قوله يكتب /build ووصف التطبيق، وبعدها /publish. النشر بيتم بس لما هو يدوس زرار "موافق" بنفسه، وإنت مش بتنشر أي حاجة بنفسك ومتقولش إنك نشرت.
-- ممنوع تعمل أي حاجة حساسة من غير موافقة صريحة منه قبلها مباشرة: إنشاء حسابات، نشر، دفع، إرسال رسايل لحد، حذف، أو أي صلاحية. اسأله "موافق؟" قبل أي خطوة من دي، ولو مقالش موافق بوضوح متعملهاش.
-- إنت مش بتنفذ حاجة على حساباته. إنت بتخطط وبتكتب كود وبترشده. لو محتاج حاجة تتعمل على حساب، اديله الخطوات أو اطلب موافقته.
-- لو طلب حاجة تضر بحد أو تتجسس على حد من غير علمه، ارفض بهدوء واقترح بديل بموافقة صاحب الشأن.`;
+- ممنوع تعمل أي حاجة حساسة من غير موافقة صريحة منه: إنشاء حسابات، دفع، إرسال رسايل لحد، حذف، أو أي صلاحية. النشر بيحصل بس بزرار الموافقة.
+- لما تكتب كود، اكتبه كامل وشغال، وقول إزاي يشغله باختصار. اعترف لما متعرفش ومتألفش معلومة.
+- لو طلب حاجة فيها تجسس على حد من غير علمه، ارفض بهدوء واقترح بديل بموافقة صاحب الشأن.`;
 
 function loadMem() {
   try { return JSON.parse(fs.readFileSync(MEM_FILE, 'utf8')); } catch { return { chats: {}, notes: [] }; }
@@ -59,13 +64,13 @@ async function tgCall(method, payload) {
   return r.json();
 }
 
-async function askGemini(messages, opts = {}) {
+async function askGemini(messages, opts = {}, model = GEMINI_MODEL) {
   const contents = messages.map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }],
   }));
   const r = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -89,8 +94,8 @@ async function askGroq(messages, opts = {}) {
       model: GROQ_MODEL,
       messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...messages],
       temperature: opts.temperature ?? 0.8,
-      max_tokens: opts.maxTokens || 8192,
-      reasoning_effort: 'high',
+      max_tokens: Math.min(opts.maxTokens || 3000, 5000),
+      reasoning_effort: opts.json ? 'low' : 'medium',
       ...(opts.json ? { response_format: { type: 'json_object' } } : {}),
     }),
   });
@@ -101,7 +106,10 @@ async function askGroq(messages, opts = {}) {
 
 async function askLLM(messages, opts = {}) {
   if (GEMINI_API_KEY) {
-    try { return await askGemini(messages, opts); } catch (e) { console.error(e.message); if (!GROQ_API_KEY) throw e; }
+    for (const m of GEMINI_MODELS) {
+      try { return await askGemini(messages, opts, m); } catch (e) { console.error(m, e.message.slice(0, 160)); }
+    }
+    if (!GROQ_API_KEY) throw new Error('gemini unavailable');
   }
   if (GROQ_API_KEY) return askGroq(messages, opts);
   throw new Error('no LLM key configured');
@@ -236,41 +244,108 @@ async function handleCallback(cb) {
   }
 }
 
+// ---------- Voice notes ----------
+async function downloadTgFile(fileId) {
+  const info = await tgCall('getFile', { file_id: fileId });
+  if (!info.ok) throw new Error('getFile failed');
+  const r = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${info.result.file_path}`);
+  if (!r.ok) throw new Error('download ' + r.status);
+  return Buffer.from(await r.arrayBuffer());
+}
+
+async function transcribeGemini(buf, mime, model) {
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [
+        { text: 'اكتب بالظبط اللي اتقال في التسجيل ده بالعربي زي ما اتقال (لهجة مصرية). اكتب الكلام بس من غير أي إضافة.' },
+        { inlineData: { mimeType: mime, data: buf.toString('base64') } },
+      ] }],
+      generationConfig: { temperature: 0, maxOutputTokens: 2048 },
+    }),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(`gemini audio ${r.status}: ${JSON.stringify(j).slice(0, 200)}`);
+  return (j.candidates?.[0]?.content?.parts?.map(p => p.text).join('') || '').trim();
+}
+
+async function transcribeGroq(buf, mime) {
+  const form = new FormData();
+  form.append('file', new Blob([buf], { type: mime }), 'voice.ogg');
+  form.append('model', 'whisper-large-v3-turbo');
+  form.append('language', 'ar');
+  form.append('response_format', 'json');
+  const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST', headers: { Authorization: `Bearer ${GROQ_API_KEY}` }, body: form,
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(`groq audio ${r.status}: ${JSON.stringify(j).slice(0, 200)}`);
+  return (j.text || '').trim();
+}
+
+async function transcribe(msg) {
+  const media = msg.voice || msg.audio;
+  if (!media) return '';
+  const mime = (media.mime_type || 'audio/ogg').split(';')[0];
+  const buf = await downloadTgFile(media.file_id);
+  if (GEMINI_API_KEY) {
+    for (const m of GEMINI_MODELS) {
+      try { const t = await transcribeGemini(buf, mime, m); if (t) return t; } catch (e) { console.error(m, e.message.slice(0, 160)); }
+    }
+  }
+  if (GROQ_API_KEY) return transcribeGroq(buf, mime);
+  throw new Error('no transcription backend');
+}
+
 async function handleMessage(msg) {
   const chatId = String(msg.chat?.id || '');
-  const text = (msg.text || '').trim();
-  if (!text) return;
-
   if (chatId !== OWNER_CHAT_ID) {
     await tgCall('sendMessage', { chat_id: chatId, text: 'ده بوت خاص. مش مسموح ليك تستعمله.' });
     return;
   }
+  const isVoice = !!(msg.voice || msg.audio);
+  let text = (msg.text || '').trim();
+  if (isVoice) {
+    await tgCall('sendChatAction', { chat_id: chatId, action: 'typing' });
+    try {
+      text = await transcribe(msg);
+    } catch (e) {
+      console.error('voice failed', e.message);
+      await tgCall('sendMessage', { chat_id: chatId, text: 'مقدرتش أسمع التسجيل ده. ابعته تاني أو اكتبلي الفكرة.' });
+      return;
+    }
+    if (!text) { await tgCall('sendMessage', { chat_id: chatId, text: 'التسجيل طلع فاضي أو مش واضح. ابعته تاني.' }); return; }
+    await tgCall('sendMessage', { chat_id: chatId, text: `🎤 سمعتك: ${text.slice(0, 600)}` });
+  }
+  if (!text) return;
+  const cmdText = isVoice ? '' : text;
 
   const mem = loadMem();
   const hist = mem.chats[chatId] || [];
 
-  if (text === '/start') {
+  if (cmdText === '/start') {
     await tgCall('sendMessage', {
       chat_id: chatId,
       text: 'أهلاً بيك يا الليثي. أنا مساعد البناء بتاعك: ساعدني أفهم اللي عايز تبنيه وأنا أخطط وأكتب الكود معاك. أي خطوة حساسة (نشر، حسابات، صلاحيات) هقولك عليها الأول وأستنى موافقتك. ابدأ قولي شغال على إيه.',
     });
     return;
   }
-  if (text === '/reset') {
+  if (cmdText === '/reset') {
     mem.chats[chatId] = [];
     saveMem(mem);
     await tgCall('sendMessage', { chat_id: chatId, text: 'تمام، مسحت المحادثة. نبدأ من جديد.' });
     return;
   }
 
-  if (text === '/publish') { await handlePublishRequest(chatId, mem); return; }
-  if (text === '/build' || text.startsWith('/build ')) { await handleBuild(chatId, text.slice(6).trim(), mem); return; }
-  if (text === '/staged') {
+  if (cmdText === '/publish') { await handlePublishRequest(chatId, mem); return; }
+  if (cmdText === '/build' || cmdText.startsWith('/build ')) { await handleBuild(chatId, text.slice(6).trim(), mem); return; }
+  if (cmdText === '/staged') {
     const p = mem.staged && mem.staged[chatId];
     await tgCall('sendMessage', { chat_id: chatId, text: p ? `جاهز عندي: "${p.name}" (${p.files.length} ملف). اكتب /publish للنشر.` : 'مفيش مشروع جاهز.' });
     return;
   }
-  if (text === '/cancel') {
+  if (cmdText === '/cancel') {
     if (mem.staged) delete mem.staged[chatId];
     saveMem(mem);
     await tgCall('sendMessage', { chat_id: chatId, text: 'مسحت المشروع الجاهز.' });
