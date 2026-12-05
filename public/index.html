@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1419">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<title>مساعد البناء</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#0f1419;color:#e8eaed;height:100dvh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;background:#171d24;border-bottom:1px solid #263039}
+header h1{font-size:17px;margin:0;flex:1}
+nav button,.icon{background:none;border:0;color:#9aa5b1;font-size:15px;padding:6px 10px;border-radius:8px}
+nav button.on{background:#263039;color:#fff}
+main{flex:1;overflow:hidden;display:flex;flex-direction:column}
+#msgs,#projects{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.b{max-width:88%;padding:9px 12px;border-radius:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.me{align-self:flex-start;background:#2f9e6e;color:#fff;border-bottom-right-radius:4px}
+.ai{align-self:flex-end;background:#222b34;border-bottom-left-radius:4px}
+.b small{display:block;opacity:.55;font-size:11px;margin-top:2px}
+pre{background:#0b0f13;padding:8px;border-radius:8px;overflow-x:auto;direction:ltr;text-align:left;margin:6px 0;white-space:pre}
+form{display:flex;gap:8px;padding:10px;background:#171d24;border-top:1px solid #263039}
+textarea{flex:1;resize:none;background:#0f1419;color:#e8eaed;border:1px solid #2c3742;border-radius:12px;padding:10px;font:inherit;max-height:120px}
+.send{background:#2f9e6e;color:#fff;border:0;border-radius:12px;padding:0 18px;font-size:16px}
+.send:disabled{opacity:.5}
+.card{background:#171d24;border:1px solid #263039;border-radius:12px;padding:12px}
+.card h3{margin:0 0 6px;font-size:15px}
+.card a{color:#6cc3ff}
+.card button,.act{background:#263039;color:#fff;border:0;border-radius:10px;padding:8px 14px;margin:6px 6px 0 0;font:inherit}
+.act.go{background:#2f9e6e}
+#notice{padding:20px;text-align:center;line-height:1.8;display:none}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>مساعد البناء</h1>
+  <nav><button id="t-chat" class="on">الشات</button><button id="t-proj">المشاريع</button></nav>
+  <button class="icon" id="menu" title="خيارات">⋯</button>
+</header>
+<div id="notice"></div>
+<main id="app">
+  <section id="msgs"></section>
+  <section id="projects" class="hide"></section>
+  <form id="f" autocomplete="off"><textarea id="in" rows="1" placeholder="اكتب رسالتك..."></textarea><button class="send" id="sendBtn">ابعت</button></form>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const H={'Content-Type':'application/json','X-Requested-With':'app'};
+async function api(path,body){
+  const r=await fetch(path,body===undefined?{}:{method:'POST',headers:H,body:JSON.stringify(body)});
+  if(r.status===401){showLogin();throw new Error('login');}
+  if(!r.ok)throw new Error('err '+r.status);
+  return r.json();
+}
+function showLogin(){$('app').classList.add('hide');const n=$('notice');n.style.display='block';n.textContent='لازم تدخل الأول: افتح تليجرام وابعت /login للبوت، وافتح اللينك اللي هيرجعلك.';}
+function addText(parent,text){
+  const parts=String(text).split(/```/);
+  parts.forEach((part,i)=>{
+    if(i%2===1){const pre=document.createElement('pre');pre.textContent=part.replace(/^\w*\n/,'');parent.appendChild(pre);}
+    else if(part){parent.appendChild(document.createTextNode(part));}
+  });
+}
+function bubble(role,text,surface){
+  const d=document.createElement('div');d.className='b '+(role==='user'?'me':'ai');
+  addText(d,text);
+  if(surface){const s=document.createElement('small');s.textContent=surface==='telegram'?'من تليجرام':surface==='web'?'من التطبيق':'';if(s.textContent)d.appendChild(s);}
+  $('msgs').appendChild(d);$('msgs').scrollTop=1e9;return d;
+}
+async function loadHistory(){
+  const h=await api('/api/history');$('msgs').textContent='';
+  if(!h.messages.length)bubble('assistant','أهلاً يا ليثي، قولي شغال على إيه.');
+  h.messages.forEach(m=>bubble(m.role,m.content,m.surface));
+}
+$('f').addEventListener('submit',async e=>{
+  e.preventDefault();const t=$('in').value.trim();if(!t)return;
+  $('in').value='';$('sendBtn').disabled=true;bubble('user',t,'web');
+  const wait=bubble('assistant','...');
+  try{const r=await api('/api/chat',{text:t});wait.remove();bubble('assistant',r.reply);}
+  catch(err){wait.textContent='حصلت مشكلة. جرب تاني بعد شوية.';}
+  $('sendBtn').disabled=false;$('in').focus();
+});
+$('in').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!/Mobi|Android/i.test(navigator.userAgent)){e.preventDefault();$('f').requestSubmit();}});
+function tab(which){
+  const chat=which==='chat';
+  $('msgs').classList.toggle('hide',!chat);$('f').classList.toggle('hide',!chat);$('projects').classList.toggle('hide',chat);
+  $('t-chat').classList.toggle('on',chat);$('t-proj').classList.toggle('on',!chat);
+  if(!chat)loadProjects();
+}
+$('t-chat').onclick=()=>tab('chat');$('t-proj').onclick=()=>tab('proj');
+function card(){const c=document.createElement('div');c.className='card';return c;}
+async function loadProjects(){
+  const box=$('projects');box.textContent='';
+  const p=await api('/api/projects');
+  const nb=card();const h=document.createElement('h3');h.textContent='ابني تطبيق ويب جديد';nb.appendChild(h);
+  const ta=document.createElement('textarea');ta.rows=3;ta.style.width='100%';ta.placeholder='وصف التطبيق...';nb.appendChild(ta);
+  const bb=document.createElement('button');bb.className='act go';bb.textContent='ابني';
+  bb.onclick=async()=>{if(!ta.value.trim())return;bb.disabled=true;bb.textContent='بفكر وببني...';try{await api('/api/build',{idea:ta.value});}catch{alert('معرفتش أبني المرة دي. جرب وصف أبسط.');}loadProjects();};
+  nb.appendChild(bb);box.appendChild(nb);
+  if(p.staged){
+    const c=card();const t=document.createElement('h3');t.textContent='جاهز للنشر: '+p.staged.name;c.appendChild(t);
+    const s=document.createElement('div');s.textContent=(p.staged.summary||'')+' ('+p.staged.files.join('، ')+')';c.appendChild(s);
+    const pub=document.createElement('button');pub.className='act go';pub.textContent='انشر';
+    pub.onclick=async()=>{const r=await api('/api/publish-request',{});alert(r.status==='sent'?'بعتلك زرار الموافقة على تليجرام. دوس عليه عشان يتنشر.':'النشر مش متاح دلوقتي.');};
+    const cn=document.createElement('button');cn.className='act';cn.textContent='امسح';
+    cn.onclick=async()=>{await api('/api/cancel-staged',{});loadProjects();};
+    c.appendChild(pub);c.appendChild(cn);box.appendChild(c);
+  }
+  if(p.published.length){
+    const c=card();const t=document.createElement('h3');t.textContent='اتنشر';c.appendChild(t);
+    p.published.forEach(x=>{const a=document.createElement('a');a.href=x.url;a.target='_blank';a.rel='noopener';a.textContent=x.name;a.style.display='block';c.appendChild(a);});
+    box.appendChild(c);
+  }
+}
+$('menu').onclick=async()=>{
+  const c=prompt('اكتب 1 لمسح المحادثة، 2 للخروج');
+  if(c==='1'){await api('/api/reset',{});loadHistory();}
+  if(c==='2'){await api('/api/logout',{});location.reload();}
+};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js');
+api('/api/me').then(loadHistory).catch(()=>{});
+</script>
+</body>
+</html>

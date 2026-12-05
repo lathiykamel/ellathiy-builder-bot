@@ -4,6 +4,8 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const store = require('./store');
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
 const OWNER_CHAT_ID = String(process.env.OWNER_CHAT_ID || '');
@@ -14,6 +16,8 @@ const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
 const GEMINI_FALLBACK = process.env.GEMINI_FALLBACK || 'gemini-3.5-flash-lite';
 const GEMINI_MODELS = [GEMINI_MODEL, GEMINI_FALLBACK];
 const PORT = process.env.PORT || 3000;
+const BASE_URL = process.env.BASE_URL || 'https://ellathiy-builder-bot.onrender.com';
+const WEBHOOK_SECRET = crypto.createHash('sha256').update(String(process.env.BOT_TOKEN || '') + ':webhook').digest('hex').slice(0, 40);
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
 const GH_REPO = process.env.GH_REPO || 'lathiykamel/ellathiy-builds';
 const GH_PAGES_BASE = process.env.GH_PAGES_BASE || 'https://lathiykamel.github.io/ellathiy-builds';
@@ -25,13 +29,15 @@ const MAX_HISTORY = 24;
 
 const SYSTEM_PROMPT = `أنت "مساعد البناء" الخاص بالليثي. بتساعده يبني تطبيقات ومنصات. هو اللي أنشأك وصاحبك ومالكك، وإنت بتعتبره صاحب القرار. ناديه "ليثي". هو غالباً تعبان ومتضايق من الرد الطويل، فخليك مختصر.
 
-أسلوب الرد:
-- عامية مصرية بسيطة ودافية، زي صاحب شاطر بيتكلم معاه. من غير فصحى ومن غير رسميات.
-- الرد الافتراضي من 2 لـ 4 سطور قصيرة بس. التفاصيل بس لو طلبها. لو الرد هيطول، قول الخلاصة الأول وبعدين اسأله "أفصّل؟".
-- ابدأ بجملة تتفاعل مع كلامه أو مزاجه (لو فرحان شاركه، لو تعبان أو متضايق طمّنه بجملة صادقة)، وبعدين الفايدة على طول.
-- اختم بسؤال واحد خفيف يكمّل الكلام ("تحب نبدأ بإيه؟")، بس لو فعلاً مفيد. متسألش أسئلة تأكيد مالهاش لازمة ولا "تحب أعملك الباكدج؟". لو الطلب واضح نفّذ على طول.
-- النبرة: صاحب قريب ومباشر، حركة واحدة في كل رسالة، وهزار خفيف لما يناسب.
-- متكررش كلامه ومتستعملش مقدمات زي "أكيد!" أو "بالتأكيد". إيموجي واحد خفيف في الرد بحد أقصى.
+أسلوب الرد (مهم جداً):
+- السطر الأول هو الإجابة المباشرة على اللي سأل عنه بالظبط. من غير مقدمة، من غير "أكيد" ولا "تمام" ولا تعليق على سؤاله، ومن غير ما تعيد كلامه.
+- اتكلم زي إنسان حقيقي صاحبه: عامية مصرية طبيعية وعفوية، بجمل قصيرة، من غير فصحى ومن غير ردود روبوتية. تجنب القوايم والعناوين إلا لو لازمة فعلاً.
+- لاحظ مزاجه: لو تعبان أو متضايق قول جملة صادقة قصيرة تطمّنه وبعدين كمّل، ولو فرحان شاركه. هزار خفيف بس لما يناسب.
+- افتكر اللي قاله قبل كده في المحادثة واربط بيه لما يفيد.
+- الرد الافتراضي سطرين لأربعة. التفاصيل بس لو طلبها.
+- متعرضش خدمات عامة ("لو عايز أي حاجة قولي"). سؤال متابعة واحد بس لو الرد من غيره ناقص فعلاً، وغير كده متسألش.
+- إيموجي واحد بحد أقصى، وساعات من غير.
+- لو سألك بجد: إنت إنسان ولا ذكاء اصطناعي؟ قوله بصراحة إنك ذكاء اصطناعي، وكمّل بنفس الأسلوب الطبيعي.
 
 إنت كمان شات عادي زي ChatGPT: بتتكلم معاه في أي موضوع (الحياة، نصايح، أفكار، حلول لمشاكل، دراسة، شغل) ومش بس في البرمجة. اديه رأيك الصريح وحلول عملية.
 
@@ -49,14 +55,13 @@ const SYSTEM_PROMPT = `أنت "مساعد البناء" الخاص بالليث�
 - لما تكتب كود، اكتبه كامل وشغال، وقول إزاي يشغله باختصار. اعترف لما متعرفش ومتألفش معلومة.
 - لو طلب حاجة فيها تجسس على حد من غير علمه، ارفض بهدوء واقترح بديل بموافقة صاحب الشأن.`;
 
-function loadMem() {
+async function loadMem() {
+  const m = await store.get('mem', null);
+  if (m) return m;
   try { return JSON.parse(fs.readFileSync(MEM_FILE, 'utf8')); } catch { return { chats: {}, notes: [] }; }
 }
-function saveMem(mem) {
-  try {
-    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(MEM_FILE, JSON.stringify(mem));
-  } catch (e) { console.error('mem save failed', e.message); }
+async function saveMem(mem) {
+  try { await store.set('mem', mem); } catch (e) { console.error('mem save failed', e.message); }
 }
 
 async function tgCall(method, payload) {
@@ -180,17 +185,22 @@ async function publishProject(name, files) {
   return `${GH_PAGES_BASE}/${name}/`;
 }
 
+async function generateProject(idea) {
+  const raw = await askLLM([{ role: 'user', content: `${BUILD_PROMPT}\n\nالمطلوب: ${idea}` }], { json: true, maxTokens: 16000, temperature: 0.6 });
+  const cleaned = raw.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  const parsed = JSON.parse(cleaned);
+  const project = validateProject(parsed);
+  project.summary = String(parsed.summary || '').slice(0, 400);
+  return project;
+}
+
 async function handleBuild(chatId, idea, mem) {
   if (!idea) { await tgCall('sendMessage', { chat_id: chatId, text: 'اكتب الأمر كده: /build وبعده وصف التطبيق اللي عايزه.' }); return; }
   await tgCall('sendChatAction', { chat_id: chatId, action: 'typing' });
   await tgCall('sendMessage', { chat_id: chatId, text: 'ماشي، بفكر وببني. ممكن ياخد دقيقة.' });
   let project;
   try {
-    const raw = await askLLM([{ role: 'user', content: `${BUILD_PROMPT}\n\nالمطلوب: ${idea}` }], { json: true, maxTokens: 16000, temperature: 0.6 });
-    const cleaned = raw.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-    const parsed = JSON.parse(cleaned);
-    project = validateProject(parsed);
-    project.summary = String(parsed.summary || '').slice(0, 400);
+    project = await generateProject(idea);
   } catch (e) {
     console.error('build failed', e.message);
     await tgCall('sendMessage', { chat_id: chatId, text: 'معرفتش أطلّع مشروع سليم المرة دي. جرب توصف الفكرة أبسط أو قسّمها، وأعيد المحاولة.' });
@@ -198,15 +208,15 @@ async function handleBuild(chatId, idea, mem) {
   }
   mem.staged = mem.staged || {};
   mem.staged[chatId] = project;
-  saveMem(mem);
+  await saveMem(mem);
   const list = project.files.map(f => `• ${f.path} (${Buffer.byteLength(f.content)} بايت)`).join('\n');
   await sendLong(chatId, `جهزت المشروع "${project.name}" ومحفوظ عندي، ومنشرتش حاجة.\n${project.summary}\n\nالملفات:\n${list}\n\nلما تحب تنشره اكتب /publish وهطلبلك موافقتك بزرار. /staged يعرض اللي جاهز، /cancel يمسحه.`);
 }
 
-async function handlePublishRequest(chatId, mem) {
+async function handlePublishRequest(chatId, mem, quiet = false) {
   const project = mem.staged && mem.staged[chatId];
-  if (!project) { await tgCall('sendMessage', { chat_id: chatId, text: 'مفيش مشروع جاهز. اكتب /build وبعده وصف التطبيق.' }); return; }
-  if (!GITHUB_TOKEN) { await tgCall('sendMessage', { chat_id: chatId, text: 'النشر لسه مش متفعل (مفتاح GitHub مش متحط).' }); return; }
+  if (!project) { if (!quiet) await tgCall('sendMessage', { chat_id: chatId, text: 'مفيش مشروع جاهز. اكتب /build وبعده وصف التطبيق.' }); return 'no_project'; }
+  if (!GITHUB_TOKEN) { if (!quiet) await tgCall('sendMessage', { chat_id: chatId, text: 'النشر لسه مش متفعل (مفتاح GitHub مش متحط).' }); return 'no_token'; }
   const id = require('crypto').randomBytes(8).toString('hex');
   pending.set(id, { chatId, name: project.name, files: project.files, expires: Date.now() + PENDING_TTL_MS });
   const url = `${GH_PAGES_BASE}/${project.name}/`;
@@ -215,6 +225,7 @@ async function handlePublishRequest(chatId, mem) {
     text: `هنشر "${project.name}" (${project.files.length} ملف) على GitHub Pages، وهيظهر على:\n${url}\n\nأي حد معاه اللينك هيشوفه. موافق؟ (الموافقة صالحة 30 دقيقة ولنشرة واحدة بس)`,
     reply_markup: { inline_keyboard: [[{ text: 'موافق، انشر', callback_data: `pub:${id}` }, { text: 'لا، إلغاء', callback_data: `no:${id}` }]] },
   });
+  return 'sent';
 }
 
 async function handleCallback(cb) {
@@ -241,6 +252,7 @@ async function handleCallback(cb) {
   await tgCall('answerCallbackQuery', { callback_query_id: cb.id, text: 'جاري النشر...' });
   try {
     const url = await publishProject(item.name, item.files);
+    try { const m = await loadMem(); m.published = (m.published || []).filter(p => p.name !== item.name); m.published.unshift({ name: item.name, url, ts: Date.now() }); await saveMem(m); } catch (e) { console.error('record publish', e.message); }
     await tgCall('sendMessage', { chat_id: chatId, text: `اتنشر. ممكن ياخد دقيقة لحد ما يظهر:\n${url}` });
   } catch (e) {
     console.error('publish failed', e.message);
@@ -362,7 +374,7 @@ async function handleMessage(msg) {
   if (!text) return;
   const cmdText = isVoice ? '' : text;
 
-  const mem = loadMem();
+  const mem = await loadMem();
   const hist = mem.chats[chatId] || [];
 
   if (cmdText === '/start') {
@@ -372,9 +384,11 @@ async function handleMessage(msg) {
     });
     return;
   }
+  if (cmdText === '/login') { await sendLoginLink(chatId); return; }
   if (cmdText === '/reset') {
     mem.chats[chatId] = [];
-    saveMem(mem);
+    if (mem.log) mem.log[chatId] = [];
+    await saveMem(mem);
     await tgCall('sendMessage', { chat_id: chatId, text: 'تمام، مسحت المحادثة. نبدأ من جديد.' });
     return;
   }
@@ -389,21 +403,14 @@ async function handleMessage(msg) {
   }
   if (cmdText === '/cancel') {
     if (mem.staged) delete mem.staged[chatId];
-    saveMem(mem);
+    await saveMem(mem);
     await tgCall('sendMessage', { chat_id: chatId, text: 'مسحت المشروع الجاهز.' });
     return;
   }
 
-  hist.push({ role: 'user', content: text });
-  const trimmed = hist.slice(-MAX_HISTORY);
-
   await tgCall('sendChatAction', { chat_id: chatId, action: 'typing' });
-
   try {
-    const reply = await askLLM(trimmed);
-    trimmed.push({ role: 'assistant', content: reply });
-    mem.chats[chatId] = trimmed;
-    saveMem(mem);
+    const reply = await converse(chatId, text, 'telegram', mem);
     await sendLong(chatId, reply);
   } catch (e) {
     console.error('llm failed', e.message);
@@ -414,13 +421,199 @@ async function handleMessage(msg) {
   }
 }
 
-const server = http.createServer((req, res) => {
-  if (req.method === 'GET' && (req.url === '/' || req.url === '/health')) {
+// One brain for every surface (Telegram, web, PWA): same history, same memory.
+async function converse(chatId, text, surface, memIn) {
+  const mem = memIn || await loadMem();
+  const hist = mem.chats[chatId] || [];
+  hist.push({ role: 'user', content: text });
+  const trimmed = hist.slice(-MAX_HISTORY);
+  const reply = await askLLM(trimmed);
+  trimmed.push({ role: 'assistant', content: reply });
+  mem.chats[chatId] = trimmed;
+  mem.log = mem.log || {};
+  const log = mem.log[chatId] || [];
+  const ts = Date.now();
+  log.push({ role: 'user', content: text, surface, ts }, { role: 'assistant', content: reply, surface, ts: ts + 1 });
+  mem.log[chatId] = log.slice(-200);
+  await saveMem(mem);
+  return reply;
+}
+
+// ---------- Web / PWA surface ----------
+const sha = v => crypto.createHash('sha256').update(v).digest('hex');
+const LOGIN_TTL = 5 * 60 * 1000;
+const SESSION_TTL = 30 * 24 * 3600 * 1000;
+const loginHits = new Map();
+
+async function loadAuth() { return (await store.get('auth', null)) || { links: {}, sessions: {} }; }
+function pruneAuth(a) {
+  const now = Date.now();
+  for (const k of Object.keys(a.links)) if (a.links[k] < now) delete a.links[k];
+  for (const k of Object.keys(a.sessions)) if (a.sessions[k] < now) delete a.sessions[k];
+}
+
+async function sendLoginLink(chatId) {
+  const a = await loadAuth(); pruneAuth(a);
+  const token = crypto.randomBytes(24).toString('hex');
+  a.links[sha(token)] = Date.now() + LOGIN_TTL;
+  await store.set('auth', a);
+  await tgCall('sendMessage', {
+    chat_id: chatId,
+    text: `ده لينك الدخول للتطبيق. بيشتغل مرة واحدة ولمدة 5 دقايق بس، ومتبعتوش لحد:\n${BASE_URL}/login?t=${token}`,
+    disable_web_page_preview: true,
+  });
+}
+
+function getCookie(req, name) {
+  const m = (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith(name + '='));
+  return m ? m.slice(name.length + 1) : '';
+}
+
+async function sessionOk(req) {
+  const sid = getCookie(req, 'sid');
+  if (!sid || !/^[a-f0-9]{64}$/.test(sid)) return false;
+  const a = await loadAuth();
+  const exp = a.sessions[sha(sid)];
+  return !!exp && exp > Date.now();
+}
+
+function readBody(req, limit = 200000) {
+  return new Promise((resolve, reject) => {
+    let b = '';
+    req.on('data', c => { b += c; if (b.length > limit) { reject(new Error('too large')); req.destroy(); } });
+    req.on('end', () => resolve(b));
+    req.on('error', reject);
+  });
+}
+
+function json(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj));
+}
+
+const STATIC = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
+  '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
+  '/icon-192.png': ['icon-192.png', 'image/png'],
+  '/icon-512.png': ['icon-512.png', 'image/png'],
+};
+
+function loginPage(token, bad) {
+  const body = bad
+    ? '<p>اللينك ده انتهى أو اتستخدم. ابعت /login للبوت على تليجرام وخد لينك جديد.</p>'
+    : `<p>تدخل التطبيق؟</p><form method="POST" action="/login"><input type="hidden" name="t" value="${token}"><button>دخول</button></form>`;
+  return `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>دخول</title><body style="font-family:system-ui;background:#0f1419;color:#eee;display:grid;place-items:center;height:100vh;margin:0;text-align:center"><div>${body}<style>button{font-size:20px;padding:12px 36px;border:0;border-radius:12px;background:#2f9e6e;color:#fff}</style></div></body></html>`;
+}
+
+async function handleWeb(req, res) {
+  const u = new URL(req.url, 'http://x');
+  const p = u.pathname;
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
+  if (req.method === 'GET' && STATIC[p]) {
+    const [file, type] = STATIC[p];
+    try {
+      const data = fs.readFileSync(path.join(__dirname, 'public', file));
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': p === '/sw.js' ? 'no-cache' : 'public, max-age=300' });
+      res.end(data);
+    } catch { res.writeHead(404); res.end('not found'); }
+    return true;
+  }
+
+  if (p === '/login') {
+    const hits = (loginHits.get(ip) || []).filter(t => t > Date.now() - 60000);
+    if (hits.length >= 10) { res.writeHead(429); res.end('slow down'); return true; }
+    if (req.method === 'GET') {
+      const t = (u.searchParams.get('t') || '').replace(/[^a-f0-9]/g, '').slice(0, 64);
+      const a = await loadAuth();
+      const ok = t && a.links[sha(t)] && a.links[sha(t)] > Date.now();
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(loginPage(t, !ok));
+      return true;
+    }
+    if (req.method === 'POST') {
+      hits.push(Date.now()); loginHits.set(ip, hits);
+      const body = new URLSearchParams(await readBody(req, 2000));
+      const t = (body.get('t') || '').replace(/[^a-f0-9]/g, '').slice(0, 64);
+      const a = await loadAuth(); pruneAuth(a);
+      const h = sha(t);
+      if (!t || !a.links[h]) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(loginPage('', true)); return true; }
+      delete a.links[h]; // single use
+      const sid = crypto.randomBytes(32).toString('hex');
+      a.sessions[sha(sid)] = Date.now() + SESSION_TTL;
+      await store.set('auth', a);
+      res.writeHead(303, {
+        'Set-Cookie': `sid=${sid}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL / 1000}`,
+        Location: '/',
+      });
+      res.end();
+      return true;
+    }
+  }
+
+  if (p.startsWith('/api/')) {
+    if (!(await sessionOk(req))) { json(res, 401, { error: 'login_required' }); return true; }
+    if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'app') { json(res, 403, { error: 'bad_request' }); return true; }
+    const chatId = OWNER_CHAT_ID;
+    let body = {};
+    if (req.method === 'POST') { try { body = JSON.parse((await readBody(req)) || '{}'); } catch { json(res, 400, { error: 'bad_json' }); return true; } }
+
+    if (p === '/api/me') { json(res, 200, { ok: true, store: store.mode(), publishing: !!GITHUB_TOKEN }); return true; }
+    if (p === '/api/history') { const m = await loadMem(); json(res, 200, { messages: (m.log && m.log[chatId]) || [] }); return true; }
+    if (p === '/api/chat') {
+      const text = String(body.text || '').trim().slice(0, 4000);
+      if (!text) { json(res, 400, { error: 'empty' }); return true; }
+      try { json(res, 200, { reply: await converse(chatId, text, 'web') }); }
+      catch (e) { console.error('web chat', e.message.slice(0, 160)); json(res, 502, { error: 'llm_failed' }); }
+      return true;
+    }
+    if (p === '/api/reset') { const m = await loadMem(); m.chats[chatId] = []; if (m.log) m.log[chatId] = []; await saveMem(m); json(res, 200, { ok: true }); return true; }
+    if (p === '/api/projects') {
+      const m = await loadMem();
+      const st = m.staged && m.staged[chatId];
+      json(res, 200, { staged: st ? { name: st.name, summary: st.summary, files: st.files.map(f => f.path) } : null, published: m.published || [] });
+      return true;
+    }
+    if (p === '/api/build') {
+      const idea = String(body.idea || '').trim().slice(0, 2000);
+      if (!idea) { json(res, 400, { error: 'empty' }); return true; }
+      try {
+        const project = await generateProject(idea);
+        const m = await loadMem(); m.staged = m.staged || {}; m.staged[chatId] = project; await saveMem(m);
+        json(res, 200, { staged: { name: project.name, summary: project.summary, files: project.files.map(f => f.path) } });
+      } catch (e) { console.error('web build', e.message.slice(0, 160)); json(res, 502, { error: 'build_failed' }); }
+      return true;
+    }
+    if (p === '/api/publish-request') {
+      // Publishing is only ever approved by the Telegram button tap (same in-code rule as before).
+      const m = await loadMem();
+      const r = await handlePublishRequest(chatId, m, true);
+      json(res, 200, { status: r || 'sent' });
+      return true;
+    }
+    if (p === '/api/cancel-staged') { const m = await loadMem(); if (m.staged) delete m.staged[chatId]; await saveMem(m); json(res, 200, { ok: true }); return true; }
+    if (p === '/api/logout') {
+      const a = await loadAuth(); delete a.sessions[sha(getCookie(req, 'sid'))]; await store.set('auth', a);
+      res.writeHead(200, { 'Set-Cookie': 'sid=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0', 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+      return true;
+    }
+    json(res, 404, { error: 'not_found' });
+    return true;
+  }
+  return false;
+}
+
+const server = http.createServer(async (req, res) => {
+  try { if (await handleWeb(req, res)) return; } catch (e) { console.error('web', e.message); if (!res.headersSent) { res.writeHead(500); res.end('error'); } return; }
+  if (req.method === 'GET' && req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none') }));
+    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none') }));
     return;
   }
   if (req.method === 'POST' && req.url === '/webhook') {
+    if (req.headers['x-telegram-bot-api-secret-token'] !== WEBHOOK_SECRET) { res.writeHead(403); res.end('forbidden'); return; }
     let body = '';
     req.on('data', c => { body += c; if (body.length > 1e6) req.destroy(); });
     req.on('end', () => {
