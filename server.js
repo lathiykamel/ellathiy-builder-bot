@@ -10,7 +10,7 @@ const OWNER_CHAT_ID = String(process.env.OWNER_CHAT_ID || '');
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GROQ_API_KEY = process.env.GROQ_API_KEY || '';
 const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash';
 const PORT = process.env.PORT || 3000;
 const TG = `https://api.telegram.org/bot${BOT_TOKEN}`;
 
