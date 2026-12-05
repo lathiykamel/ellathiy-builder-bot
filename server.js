@@ -697,7 +697,18 @@ const server = http.createServer(async (req, res) => {
   try { if (await handleWeb(req, res)) return; } catch (e) { console.error('web', e.message); if (!res.headersSent) { res.writeHead(500); res.end('error'); } return; }
   if (req.method === 'GET' && req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none') }));
+    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none'), rev: 'r4' }));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/admin/preset-button') {
+    // Sends the owner the Telegram approval button for a bundled preset. Publishing still needs his tap.
+    if (req.headers['x-admin-secret'] !== WEBHOOK_SECRET) { res.writeHead(403); res.end('forbidden'); return; }
+    const mem = await loadMem();
+    const p = loadPreset('ibrahim-islam', 'موقع نكت Ibrahim Islam: نكت مصرية نضيفة بتصنيفات، لوجو كارتون، ومناسب للموبايل.');
+    if (!p) { res.writeHead(500); res.end('no preset'); return; }
+    mem.staged = mem.staged || {}; mem.staged[OWNER_CHAT_ID] = p; await saveMem(mem);
+    const r = await handlePublishRequest(OWNER_CHAT_ID, mem);
+    res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ result: r, files: p.files.map(f => f.path + ':' + f.content.length) }));
     return;
   }
   if (req.method === 'POST' && req.url === '/webhook') {
