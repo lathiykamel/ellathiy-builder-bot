@@ -562,11 +562,14 @@ async function sendAdminLink(chatId, withPublic) {
   if (withPublic) await tgCall('sendMessage', { chat_id: chatId, text: 'لينك العرض للأصحاب (عام، يشوفوا النكت بس):\nhttps://lathiykamel.github.io/ellathiy-builds/ibrahim-islam/' });
   const token = crypto.randomBytes(24).toString('hex');
   await store.set('jadmin_hash', sha('ja:' + token)); // replaces (revokes) any older link
-  await tgCall('sendMessage', {
+  const link = `https://lathiykamel.github.io/ellathiy-builds/ibrahim-islam/?v=${Date.now().toString(36)}#a=${token}`;
+  const tr = await tgCall('sendMessage', {
     chat_id: chatId,
-    text: `ده لينك الأدمن بتاعك لإضافة النكت. دايم، احفظه في المتصفح ومتبعتوش لحد:\nhttps://lathiykamel.github.io/ellathiy-builds/ibrahim-islam/#a=${token}\n\nلو اتسرب اكتب: غيّر لينك الأدمن، وأنا أبطل القديم وأبعتلك جديد.`,
+    text: `ده لينك الأدمن بتاعك لإضافة النكت. دايم، احفظه في المتصفح ومتبعتوش لحد:\n${link}\n\nلو اتسرب اكتب: غيّر لينك الأدمن، وأنا أبطل القديم وأبعتلك جديد.`,
     disable_web_page_preview: true,
   });
+  console.log('adminlink tg ok=' + !!(tr && tr.ok) + (tr && !tr.ok ? ' ' + String(tr.description).slice(0, 80) : ''));
+  return { link, ok: !!(tr && tr.ok) };
 }
 
 function getCookie(req, name) {
@@ -746,12 +749,12 @@ const server = http.createServer(async (req, res) => {
   try { if (await handleWeb(req, res)) return; } catch (e) { console.error('web', e.message); if (!res.headersSent) { res.writeHead(500); res.end('error'); } return; }
   if (req.method === 'GET' && req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none'), rev: 'r7' }));
+    res.end(JSON.stringify({ ok: true, store: store.mode(), brain: GEMINI_API_KEY ? 'gemini' : (GROQ_API_KEY ? 'groq' : 'none'), rev: 'r8' }));
     return;
   }
   if (req.method === 'POST' && req.url === '/admin/adminlink') {
     if (req.headers['x-admin-secret'] !== WEBHOOK_SECRET) { res.writeHead(403); res.end('forbidden'); return; }
-    await sendAdminLink(OWNER_CHAT_ID, true); res.writeHead(200); res.end('sent'); return;
+    const r = await sendAdminLink(OWNER_CHAT_ID, false); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(r)); return;
   }
   if (req.method === 'POST' && req.url === '/admin/preset-button') {
     // Sends the owner the Telegram approval button for a bundled preset. Publishing still needs his tap.
